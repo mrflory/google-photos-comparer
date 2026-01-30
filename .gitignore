@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+results.txt
+test_source/
+test_target/
+.photo_cache.json
+logs/
