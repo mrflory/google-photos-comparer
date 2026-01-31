@@ -198,32 +198,39 @@ def scan_folder(folder_path: Path, extensions: List[str], algorithm: str, is_fas
         
     return results
 
-def move_missing_files(missing: List[Path], source_dir: Path, target_subfolder: str):
-    """Move missing files to a subfolder within the source directory."""
-    move_dir = source_dir / target_subfolder
-    move_dir.mkdir(exist_ok=True)
+def handle_missing_files(missing: List[Path], source_dir: Path, target_subfolder: str, action: str = 'move'):
+    """Move or copy missing files to a subfolder relative to each file's location."""
+    action_str = "Moving" if action == 'move' else "Copying"
+    logging.info(f"{action_str} {len(missing)} missing files to relative '{target_subfolder}' subfolders...")
     
-    logging.info(f"Moving {len(missing)} missing files to {move_dir}...")
-    
-    moved_count = 0
+    processed_count = 0
     for file_path in missing:
-        # Don't move if already in target subfolder
-        if move_dir in file_path.parents:
-            continue
-            
         try:
+            # Determine target directory relative to the file itself
+            move_dir = file_path.parent / target_subfolder
+            move_dir.mkdir(exist_ok=True)
+            
+            # Don't process if already in target subfolder (though unlikely for missing files)
+            if target_subfolder in file_path.parts:
+                continue
+                
             dest = move_dir / file_path.name
             # Handle filename collisions in target folder
             if dest.exists():
                 timestamp = datetime.now().strftime("%H%M%S")
                 dest = move_dir / f"{file_path.stem}_{timestamp}{file_path.suffix}"
-                
-            shutil.move(str(file_path), str(dest))
-            moved_count += 1
-        except Exception as e:
-            logging.error(f"Failed to move {file_path}: {e}")
             
-    logging.info(f"Successfully moved {moved_count} files.")
+            if action == 'move':
+                shutil.move(str(file_path), str(dest))
+            else:
+                shutil.copy2(str(file_path), str(dest))
+                
+            processed_count += 1
+        except Exception as e:
+            logging.error(f"Failed to {action} {file_path}: {e}")
+            
+    success_str = "moved" if action == 'move' else "copied"
+    logging.info(f"Successfully {success_str} {processed_count} files.")
 
 def main():
     parser = argparse.ArgumentParser(description="Compare photos in two folders by content hash.")
@@ -234,7 +241,8 @@ def main():
     parser.add_argument("-o", "--output", help="Optional summary result file")
     parser.add_argument("--fast", action="store_true", help="Fast mode: Head/Tail + Size hashing")
     parser.add_argument("--no-cache", action="store_true", help="Disable persistent hashing cache")
-    parser.add_argument("--move", nargs='?', const='missing', help="Move missing files to subfolder in source (default: 'missing')")
+    parser.add_argument("--move", nargs='?', const='missing', help="Move missing files to subfolder relative to file location (default: 'missing')")
+    parser.add_argument("--copy", nargs='?', const='missing', help="Copy missing files to subfolder relative to file location (default: 'missing')")
     parser.add_argument("-v", "--verbose", action="store_true", help="Verbose output")
     
     args = parser.parse_args()
@@ -296,7 +304,9 @@ def main():
             logging.info(f"  Hash {h[:8]}... at: {', '.join(str(p) for p in paths)}")
 
     if args.move and missing:
-        move_missing_files(missing, source_path, args.move)
+        handle_missing_files(missing, source_path, args.move, action='move')
+    elif args.copy and missing:
+        handle_missing_files(missing, source_path, args.copy, action='copy')
 
     if args.output:
         with open(args.output, 'w', encoding='utf-8') as f:
