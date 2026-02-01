@@ -15,7 +15,8 @@ try:
 except ImportError:
     tqdm = None
 
-CACHE_FILE = ".photo_cache.json"
+CACHE_DIR = Path(".cache")
+OLD_CACHE_FILE = ".photo_cache.json"
 
 class TqdmLoggingHandler(logging.Handler):
     """Logging handler that doesn't break tqdm progress bars."""
@@ -55,23 +56,52 @@ def setup_logging():
     
     return log_file
 
-def load_cache() -> Dict[str, Any]:
-    """Load the persistent hash cache."""
-    if os.path.exists(CACHE_FILE):
+def get_cache_path(root_path: Path) -> Path:
+    """Generate a stable cache filename based on the absolute path of the scanned folder."""
+    abs_path = str(root_path.absolute())
+    path_hash = hashlib.md5(abs_path.encode('utf-8')).hexdigest()
+    CACHE_DIR.mkdir(exist_ok=True)
+    return CACHE_DIR / f"cache_{path_hash}.json"
+
+def load_cache(root_path: Path) -> Dict[str, Any]:
+    """Load the persistent hash cache for a specific folder."""
+    cache_file = get_cache_path(root_path)
+    
+    # Try folder-specific cache first
+    if cache_file.exists():
         try:
-            with open(CACHE_FILE, 'r', encoding='utf-8') as f:
+            with open(cache_file, 'r', encoding='utf-8') as f:
                 return json.load(f)
         except (json.JSONDecodeError, OSError):
-            logging.warning("Cache file corrupted, starting fresh.")
+            logging.warning(f"Cache file {cache_file} corrupted, ignoring.")
+    
+    # Migration/Fallback: Check global cache if it exists
+    if os.path.exists(OLD_CACHE_FILE):
+        try:
+            with open(OLD_CACHE_FILE, 'r', encoding='utf-8') as f:
+                global_cache = json.load(f)
+                # Filter entries that belong to this root_path
+                root_abs = str(root_path.absolute())
+                relevant_cache = {k: v for k, v in global_cache.items() if k.startswith(root_abs)}
+                if relevant_cache:
+                    logging.info(f"Migrated {len(relevant_cache)} entries from legacy cache for {root_path}")
+                return relevant_cache
+        except (json.JSONDecodeError, OSError):
+            pass
+
     return {}
 
-def save_cache(cache: Dict[str, Any]):
-    """Save the hash cache to disk."""
+def save_cache(root_path: Path, cache: Dict[str, Any]):
+    """Save the hash cache for a specific folder to disk."""
+    if not cache:
+        return
+        
+    cache_file = get_cache_path(root_path)
     try:
-        with open(CACHE_FILE, 'w', encoding='utf-8') as f:
+        with open(cache_file, 'w', encoding='utf-8') as f:
             json.dump(cache, f, indent=2)
     except OSError as e:
-        logging.error(f"Failed to save cache: {e}")
+        logging.error(f"Failed to save cache to {cache_file}: {e}")
 
 def get_file_metadata(filepath: Path) -> Tuple[float, int]:
     """Get file mtime and size for cache validation."""
@@ -237,7 +267,7 @@ def main():
     parser.add_argument("-s", "--source", required=True, help="Source folder path")
     parser.add_argument("-t", "--target", required=True, help="Target folder path")
     parser.add_argument("-a", "--algorithm", default="md5", choices=["md5", "sha256"], help="Hash algorithm")
-    parser.add_argument("-e", "--extensions", default="jpg,jpeg,png,raw", help="Comma-separated extensions")
+    parser.add_argument("-e", "--extensions", default="jpg,jpeg,png,raw,heic,heif,mov,mp4", help="Comma-separated extensions")
     parser.add_argument("-o", "--output", help="Optional summary result file")
     parser.add_argument("--fast", action="store_true", help="Fast mode: Head/Tail + Size hashing")
     parser.add_argument("--no-cache", action="store_true", help="Disable persistent hashing cache")
@@ -262,19 +292,21 @@ def main():
         sys.exit(1)
         
     use_cache = not args.no_cache
-    cache = load_cache() if use_cache else {}
+    source_cache = load_cache(source_path) if use_cache else {}
+    target_cache = load_cache(target_path) if use_cache else {}
     
     mode_str = "FAST (Head/Tail + Size)" if args.fast else "FULL (Complete Content)"
     logging.info(f"Mode: {mode_str} | Algorithm: {args.algorithm} | Cache: {'Enabled' if use_cache else 'Disabled'}")
     
     logging.info(f"\nScanning source: {source_path}")
-    source_data = scan_folder(source_path, extensions, args.algorithm, args.fast, use_cache, cache, desc="Scanning source")
+    source_data = scan_folder(source_path, extensions, args.algorithm, args.fast, use_cache, source_cache, desc="Scanning source")
     
     logging.info(f"\nScanning target: {target_path}")
-    target_data = scan_folder(target_path, extensions, args.algorithm, args.fast, use_cache, cache, desc="Scanning target")
+    target_data = scan_folder(target_path, extensions, args.algorithm, args.fast, use_cache, target_cache, desc="Scanning target")
     
     if use_cache:
-        save_cache(cache)
+        save_cache(source_path, source_cache)
+        save_cache(target_path, target_cache)
         
     missing, duplicates = ([], {})
     if source_data:

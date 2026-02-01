@@ -4,7 +4,8 @@ A high-performance Python CLI tool designed to compare photos between two direct
 
 ## Features
 
-- **Persistent Hashing Cache**: Automatically caches file hashes based on path, size, and modification time to make subsequent runs near-instant.
+- **Persistent Hashing Cache**: Automatically caches file hashes based on path, size, and modification time to make subsequent runs near-instant. Caches are stored in a central `.cache/` directory, split by folder hash for better performance.
+
 - **Timestamped Logging**: Saves a complete log of every run in the `logs/` directory.
 - **Move Missing Files**: Automatically moves photos not found in the target to a dedicated subfolder (e.g., `source/missing/`) for easier review.
 - **Multi-threaded Scanning**: Utilizes your CPU cores to scan large directories in parallel.
