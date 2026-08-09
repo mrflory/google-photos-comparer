@@ -10,6 +10,7 @@ A high-performance Python CLI tool designed to compare photos between two direct
 - **Move Missing Files**: Automatically moves photos not found in the target to a dedicated subfolder (e.g., `source/missing/`) for easier review.
 - **Multi-threaded Scanning**: Utilizes your CPU cores to scan large directories in parallel.
 - **Fast Mode**: A high-speed mode that uses file size and head/tail hashing.
+- **File Name Mode**: Optionally compares files by file name only, without reading their contents.
 
 ## Installation
 
@@ -41,6 +42,7 @@ python photo_compare.py --source "C:\Path\To\Source" --target "D:\Path\To\Target
 | `-s`, `--source` | Source | **Required**. Path to the folder you want to verify. | N/A |
 | `-t`, `--target` | Target | **Required**. Path to the folder where photos should exist. | N/A |
 | `--fast` | Fast Mode | Uses head/tail + size hashing. Recommended for large folders. | False |
+| `--filename-only` | File Name Only | Matches files by their name, regardless of folder or content. | False |
 | `--move` | Move Missing | Moves missing files to a subfolder in source (e.g., `--move missing`). | None |
 | `--no-cache` | No Cache | Disables the persistent hashing cache. | False |
 | `-a`, `--algorithm`| Algorithm | Hash algorithm to use (`md5` or `sha256`). | `md5` |
@@ -65,11 +67,16 @@ python photo_compare.py -s "C:\Source" -t "D:\Backup" -a sha256 -o migration_res
 python photo_compare.py -s "C:\Photos" -t "D:\Backup" -e cr2,nef,arw
 ```
 
+**Comparing by file name only:**
+```bash
+python photo_compare.py -s "C:\Photos" -t "D:\Backup" --filename-only
+```
+
 ## How it Works
 
 1.  **Scanning**: The tool walks through the source and target folders, collecting all files matching the specified extensions.
-2.  **Hashing**: For each file, a unique digital fingerprint (hash) is calculated based on its content. Files are read in chunks to remain memory-efficient even with very large files.
-3.  **Comparison**: The tool compares the source fingerprints against the target fingerprints.
+2.  **Fingerprinting**: By default, a unique digital fingerprint (hash) is calculated for each file based on its content. With `--filename-only`, the file name is used instead and the file contents are not read.
+3.  **Comparison**: The tool compares the source fingerprints or file names against the target entries.
 4.  **Reporting**: 
     - Lists files from the source that are missing in the target.
     - Highlights files that exist in multiple locations in the target (potential duplicates).

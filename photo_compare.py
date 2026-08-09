@@ -145,8 +145,8 @@ def calculate_quick_hash(filepath: Path, algorithm: str = 'md5') -> str:
         logging.error(f"Error quick-hashing {filepath}: {e}")
         return ""
 
-def scan_folder(folder_path: Path, extensions: List[str], algorithm: str, is_fast: bool, use_cache: bool, cache: Dict[str, Any], desc: str = "Scanning") -> Dict[str, List[Path]]:
-    """Recursively scan a folder and group by hash, utilizing cache and multi-threading."""
+def scan_folder(folder_path: Path, extensions: List[str], algorithm: str, is_fast: bool, use_cache: bool, cache: Dict[str, Any], desc: str = "Scanning", filename_only: bool = False) -> Dict[str, List[Path]]:
+    """Recursively scan a folder and group by hash or file name."""
     results = {}
     all_files = []
     
@@ -170,6 +170,11 @@ def scan_folder(folder_path: Path, extensions: List[str], algorithm: str, is_fas
 
     def process_file(file_path: Path):
         nonlocal cache
+
+        if filename_only:
+            if pbar: pbar.update(1)
+            return file_path.name, file_path
+
         abs_path = str(file_path.absolute())
         
         try:
@@ -209,17 +214,17 @@ def scan_folder(folder_path: Path, extensions: List[str], algorithm: str, is_fas
         return None, file_path
 
     with ThreadPoolExecutor(max_workers=os.cpu_count() * 2) as executor:
-        for result_hash, data in executor.map(process_file, all_files):
-            if result_hash:
+        for result_key, data in executor.map(process_file, all_files):
+            if result_key:
                 if isinstance(data, tuple):
                     file_path, abs_path, entry = data
                     new_cache_entries[abs_path] = entry
                 else:
                     file_path = data
                 
-                if result_hash not in results:
-                    results[result_hash] = []
-                results[result_hash].append(file_path)
+                if result_key not in results:
+                    results[result_key] = []
+                results[result_key].append(file_path)
 
     if pbar: pbar.close()
     
@@ -270,6 +275,7 @@ def main():
     parser.add_argument("-e", "--extensions", default="jpg,jpeg,png,raw,heic,heif,mov,mp4", help="Comma-separated extensions")
     parser.add_argument("-o", "--output", help="Optional summary result file")
     parser.add_argument("--fast", action="store_true", help="Fast mode: Head/Tail + Size hashing")
+    parser.add_argument("--filename-only", action="store_true", help="Compare files by file name only; do not hash their contents")
     parser.add_argument("--no-cache", action="store_true", help="Disable persistent hashing cache")
     parser.add_argument("--move", nargs='?', const='missing', help="Move missing files to subfolder relative to file location (default: 'missing')")
     parser.add_argument("--copy", nargs='?', const='missing', help="Copy missing files to subfolder relative to file location (default: 'missing')")
@@ -291,18 +297,21 @@ def main():
         logging.error(f"Target path {target_path} is invalid.")
         sys.exit(1)
         
-    use_cache = not args.no_cache
+    use_cache = not args.no_cache and not args.filename_only
     source_cache = load_cache(source_path) if use_cache else {}
     target_cache = load_cache(target_path) if use_cache else {}
     
-    mode_str = "FAST (Head/Tail + Size)" if args.fast else "FULL (Complete Content)"
+    if args.filename_only:
+        mode_str = "FILE NAME ONLY"
+    else:
+        mode_str = "FAST (Head/Tail + Size)" if args.fast else "FULL (Complete Content)"
     logging.info(f"Mode: {mode_str} | Algorithm: {args.algorithm} | Cache: {'Enabled' if use_cache else 'Disabled'}")
     
     logging.info(f"\nScanning source: {source_path}")
-    source_data = scan_folder(source_path, extensions, args.algorithm, args.fast, use_cache, source_cache, desc="Scanning source")
+    source_data = scan_folder(source_path, extensions, args.algorithm, args.fast, use_cache, source_cache, desc="Scanning source", filename_only=args.filename_only)
     
     logging.info(f"\nScanning target: {target_path}")
-    target_data = scan_folder(target_path, extensions, args.algorithm, args.fast, use_cache, target_cache, desc="Scanning target")
+    target_data = scan_folder(target_path, extensions, args.algorithm, args.fast, use_cache, target_cache, desc="Scanning target", filename_only=args.filename_only)
     
     if use_cache:
         save_cache(source_path, source_cache)
@@ -331,9 +340,11 @@ def main():
             logging.info(f"  - {path}")
             
     if duplicates:
-        logging.info(f"\nDuplicates in target ({len(duplicates)} unique hashes with multiple locations):")
-        for h, paths in duplicates.items():
-            logging.info(f"  Hash {h[:8]}... at: {', '.join(str(p) for p in paths)}")
+        duplicate_label = "file names" if args.filename_only else "unique hashes"
+        logging.info(f"\nDuplicates in target ({len(duplicates)} {duplicate_label} with multiple locations):")
+        for key, paths in duplicates.items():
+            location = f"File name {key}" if args.filename_only else f"Hash {key[:8]}..."
+            logging.info(f"  {location} at: {', '.join(str(p) for p in paths)}")
 
     if args.move and missing:
         handle_missing_files(missing, source_path, args.move, action='move')
@@ -346,13 +357,15 @@ def main():
             f.write(f"=======================\n")
             f.write(f"Source: {source_path}\n")
             f.write(f"Target: {target_path}\n\n")
+            f.write(f"Comparison mode: {'file name only' if args.filename_only else 'content hash'}\n\n")
             f.write(f"Missing Files ({len(missing)}):\n")
             for path in missing:
                 f.write(f"  {path}\n")
             if duplicates:
                 f.write(f"\nDuplicates in Target ({len(duplicates)}):\n")
-                for h, paths in duplicates.items():
-                    f.write(f"  Hash: {h}\n")
+                for key, paths in duplicates.items():
+                    label = "File name" if args.filename_only else "Hash"
+                    f.write(f"  {label}: {key}\n")
                     for p in paths:
                         f.write(f"    - {p}\n")
         logging.info(f"Summary saved to {args.output}")
